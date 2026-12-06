@@ -10,7 +10,7 @@ Privacy-first PDF, image and developer tools. Everything runs in the browser; fi
 | `npm run build && npm start` | Production build + server |
 | `npm test` | Unit tests (Vitest) |
 | `npm run test:e2e` | Browser tests (Playwright), incl. the "no uploads" check |
-| `RUN_AI_TESTS=1 npm run test:e2e` | Also runs the background-remover test (downloads the AI model) on CPU and WebGPU |
+| `RUN_AI_TESTS=1 npm run test:e2e` | Also runs the tests that download models (background remover, OCR) in Chromium, Chromium + WebGPU and WebKit |
 | `npm run typecheck` / `npm run lint` | Types / lint |
 
 Set `NEXT_PUBLIC_SITE_URL` in production (used for sitemap, canonical URLs, JSON-LD).
@@ -41,6 +41,7 @@ The page, sitemap entry, search entry, category listing and JSON-LD are generate
 - **Node built-ins in browser code:** qpdf's Emscripten glue imports `fs`/`path`/`crypto` in a Node-only branch. `next.config.ts` aliases them to `lib/shims/empty.ts` for the browser.
 - **Multi-threaded WASM builds** (AVIF, OxiPNG, ONNX threads) need cross-origin isolation, which we don't enable. Some of them also deadlock the Turbopack build, so `lib/engines/image/single-thread-codecs.ts` loads the single-threaded builds directly.
 - **Background remover** tries models best-first (`components/tools/remove-background/models.ts`): BiRefNet-lite (MIT) on GPUs that allow ≥11 storage buffers per shader, then ormbg (Apache-2.0) on WebGPU, then ormbg on CPU. Safari/iOS start at ormbg, because BiRefNet runs out of WASM memory there. Each failed model's worker is discarded (to free its WASM memory) and the failure is remembered in `localStorage`. To force a starting model when testing, set `localStorage["toolscraft:bg-model"] = "birefnet-gpu"`. Models download from Hugging Face on first use; only the model is downloaded, photos are never sent.
+- **OCR PDF** renders each scanned page with pdf.js at 300 DPI, runs Tesseract (engine self-hosted in `public/vendor/tesseract`, language data from jsDelivr on first use), and lays Tesseract's invisible text-only PDF over the *original* page, so pages look unchanged. Two Greek-specific fixes: non-Latin languages go first (Tesseract's main language), and polytonic letters the model sometimes outputs (ἐ, εἶ) are mapped back to monotonic (`lib/text/greek.ts`), both in the PDF text layer and the .txt.
 - **Compress PDF** re-encodes the images inside the PDF with MozJPEG (and scales down huge ones). Text and vector content are untouched, so text-only PDFs barely shrink.
 - Encrypted PDFs: pdf-lib often can't tell they're encrypted, so `lib/engines/pdf/load.ts` checks for `/Encrypt` itself to give a clear message.
 

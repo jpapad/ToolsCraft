@@ -234,3 +234,67 @@ test("background remover falls back to a lighter model (AI model)", async ({ pag
   const failed = await page.evaluate(() => JSON.parse(localStorage.getItem("toolscraft:bg-failed-models:v1") ?? "[]"));
   expect(failed).toContain("birefnet-gpu");
 });
+
+/** Extracts text like a PDF viewer would (pdf.js in Node). */
+async function pdfText(bytes: Uint8Array) {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  // pdf.js rejects Node Buffers, so copy into a plain Uint8Array.
+  const task = pdfjs.getDocument({ data: new Uint8Array(bytes), standardFontDataUrl: "node_modules/pdfjs-dist/standard_fonts/" });
+  const doc = await task.promise;
+  let text = "";
+  for (let i = 1; i <= doc.numPages; i++) {
+    const content = await (await doc.getPage(i)).getTextContent();
+    text += content.items.map((it) => ("str" in it ? it.str : "")).join(" ") + "\n";
+  }
+  await task.destroy();
+  return text;
+}
+
+// Downloads Tesseract language data (~6 MB), so it runs with the other model tests.
+test("OCR makes a scanned PDF searchable (AI model)", async ({ page }) => {
+  test.skip(!process.env.RUN_AI_TESTS, "set RUN_AI_TESTS=1 to run");
+  test.setTimeout(300_000);
+
+  // A "scan": just a picture of text, with no real text in the PDF.
+  await page.goto("/");
+  const scan = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 1700;
+    c.height = 700;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#fff";
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.fillStyle = "#111";
+    ctx.font = "56px Georgia, serif";
+    ctx.fillText("The quick brown fox jumps over the lazy dog.", 80, 200);
+    ctx.fillText("Καλημέρα κόσμε, αυτό είναι ένα σκαναρισμένο έγγραφο.", 80, 380);
+    ctx.fillText("Invoice number 2026-1234", 80, 560);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  const doc = await PDFDocument.create();
+  const img = await doc.embedPng(Buffer.from(scan, "base64"));
+  doc.addPage([842, 347]).drawImage(img, { x: 0, y: 0, width: 842, height: 347 });
+  const input = Buffer.from(await doc.save());
+  expect((await pdfText(input)).trim()).toBe("");
+
+  await page.goto("/tools/ocr-pdf");
+  await page.locator('input[type="file"]').setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: input });
+  for (const lang of ["Ελληνικά", "English"]) {
+    const button = page.getByRole("button", { name: lang, exact: true });
+    if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
+  }
+  await page.getByLabel("Also save the text as .txt").click();
+  await page.getByRole("button", { name: "Run OCR" }).click();
+  await expect(page.getByText("Done!")).toBeVisible({ timeout: 240_000 });
+  await expect(page.getByText("scan-ocr.txt")).toBeVisible();
+
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download scan-ocr.pdf" }).click()]);
+  // pdf.js puts several spaces between words; collapse them before checking.
+  const text = (await pdfText(await readFile(await dl.path()))).toLowerCase().replace(/\s+/g, " ");
+  expect(text).toContain("quick brown fox");
+  expect(text).toContain("καλημέρα");
+  expect(text).toContain("σκαναρισμένο");
+  expect(text).toContain("2026-1234");
+  // Modern Greek only: no polytonic letters (ἐ, ἑ, εἶ…) in the result.
+  expect(text).not.toMatch(/[\u1f00-\u1fff]/);
+});

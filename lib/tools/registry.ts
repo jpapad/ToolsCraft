@@ -6,6 +6,7 @@ import { imagesToPdfMeta } from "@/components/tools/images-to-pdf/meta";
 import { jsonFormatterMeta } from "@/components/tools/json-formatter/meta";
 import { pdfCompressMeta } from "@/components/tools/pdf-compress/meta";
 import { pdfMergeMeta } from "@/components/tools/pdf-merge/meta";
+import { pdfOcrMeta } from "@/components/tools/pdf-ocr/meta";
 import { pdfOrganizeMeta } from "@/components/tools/pdf-organize/meta";
 import { pdfProtectMeta } from "@/components/tools/pdf-protect/meta";
 import { pdfSplitMeta } from "@/components/tools/pdf-split/meta";
@@ -31,6 +32,7 @@ export const tools: ToolMeta[] = [
   pdfWatermarkMeta,
   pdfProtectMeta,
   pdfCompressMeta,
+  pdfOcrMeta,
   imageCompressMeta,
   imageConvertMeta,
   imageResizeMeta,

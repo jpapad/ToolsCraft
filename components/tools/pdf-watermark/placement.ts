@@ -1,3 +1,5 @@
+import { centeredCorner } from "@/lib/engines/pdf/drawing";
+
 export interface PageBox {
   x: number;
   y: number;
@@ -26,15 +28,6 @@ export interface Placement {
   rotate: number;
 }
 
-/** Bottom-left corner that puts a rotated w×h box's center at (cx, cy). */
-function cornerFor(cx: number, cy: number, w: number, h: number, deg: number) {
-  const r = (deg * Math.PI) / 180;
-  return {
-    x: cx - ((w / 2) * Math.cos(r) - (h / 2) * Math.sin(r)),
-    y: cy - ((w / 2) * Math.sin(r) + (h / 2) * Math.cos(r)),
-  };
-}
-
 export function placeWatermark(page: PageBox, mark: MarkLayout): Placement[] {
   const rotated = page.rotation % 180 !== 0;
   const visibleWidth = rotated ? page.height : page.width;
@@ -56,5 +49,5 @@ export function placeWatermark(page: PageBox, mark: MarkLayout): Placement[] {
     }
   }
 
-  return centers.map(([cx, cy]) => ({ ...cornerFor(cx, cy, width, height, rotate), width, height, rotate }));
+  return centers.map(([cx, cy]) => ({ ...centeredCorner(cx, cy, width, height, rotate), width, height, rotate }));
 }

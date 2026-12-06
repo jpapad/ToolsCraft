@@ -19,6 +19,7 @@ const loaders: Record<string, ComponentType> = {
   "protect-pdf": dynamic(() => import("./pdf-protect/tool"), { ssr: false, loading: ToolSkeleton }),
   "resize-image": dynamic(() => import("./image-resize/tool"), { ssr: false, loading: ToolSkeleton }),
   "compress-pdf": dynamic(() => import("./pdf-compress/tool"), { ssr: false, loading: ToolSkeleton }),
+  "ocr-pdf": dynamic(() => import("./pdf-ocr/tool"), { ssr: false, loading: ToolSkeleton }),
   "remove-background": dynamic(() => import("./remove-background/tool"), { ssr: false, loading: ToolSkeleton }),
   "compress-image": dynamic(() => import("./image-compress/tool"), { ssr: false, loading: ToolSkeleton }),
   "convert-image": dynamic(() => import("./image-convert/tool"), { ssr: false, loading: ToolSkeleton }),

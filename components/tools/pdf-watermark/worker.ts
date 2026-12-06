@@ -1,5 +1,6 @@
 import { expose, transfer } from "comlink";
-import { degrees, popGraphicsState, pushGraphicsState, type PDFDocument, type PDFPage } from "pdf-lib";
+import { degrees } from "pdf-lib";
+import { isolateExistingContent } from "@/lib/engines/pdf/drawing";
 import { loadPdf } from "@/lib/engines/pdf/load";
 import { placeWatermark, type MarkLayout } from "./placement";
 
@@ -7,18 +8,6 @@ export interface WatermarkJob extends Omit<MarkLayout, "aspect"> {
   /** PNG bytes of the watermark (text is pre-rendered on the page). */
   png: Uint8Array;
   opacity: number;
-}
-
-/**
- * Wraps the page's existing content in save/restore (q … Q). Some PDFs leave the
- * coordinate system transformed at the end of their content, which would
- * otherwise shift or scale anything drawn on top.
- */
-function isolateExistingContent(doc: PDFDocument, page: PDFPage) {
-  page.node.normalize();
-  const start = doc.context.register(doc.context.contentStream([pushGraphicsState()]));
-  const end = doc.context.register(doc.context.contentStream([popGraphicsState()]));
-  page.node.wrapContentStreams(start, end);
 }
 
 const api = {
