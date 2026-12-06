@@ -1,5 +1,5 @@
-const ACCENTS = /[̀́̓̔͂]/; // varia, oxia/tonos, psili, dasia, perispomeni
-const DIAERESIS = "̈";
+const ACCENTS = /[\u0300\u0301\u0313\u0314\u0342]/; // varia, oxia/tonos, psili, dasia, perispomeni
+const DIAERESIS = "\u0308";
 
 /**
  * Turns one polytonic Greek letter (Greek Extended block, U+1F00–U+1FFF) into its
@@ -11,17 +11,19 @@ const DIAERESIS = "̈";
  */
 export function toMonotonicChar(ch: string): string {
   const cp = ch.codePointAt(0) ?? 0;
+  // OCR often reads Greek μ as the look-alike micro sign (µ), which breaks search.
+  if (cp === 0xb5) return "μ";
   if (cp < 0x1f00 || cp > 0x1fff) return ch;
   const [base, ...marks] = ch.normalize("NFD");
   if (!base || !/\p{Script=Greek}/u.test(base)) return ch;
   const rest = marks.join("");
-  const withMarks = (base + (ACCENTS.test(rest) ? "́" : "") + (rest.includes(DIAERESIS) ? DIAERESIS : "")).normalize("NFC");
+  const withMarks = (base + (ACCENTS.test(rest) ? "\u0301" : "") + (rest.includes(DIAERESIS) ? DIAERESIS : "")).normalize("NFC");
   // Letters that can't carry a tonos (e.g. ῥ) keep just their base letter.
   return [...withMarks].length === 1 ? withMarks : base;
 }
 
 export function toMonotonic(text: string): string {
-  return text.replace(/[ἀ-῿]/g, toMonotonicChar);
+  return text.replace(/[\u00b5\u1f00-\u1fff]/g, toMonotonicChar);
 }
 
 /**

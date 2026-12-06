@@ -55,6 +55,7 @@ describe("modern Greek fix for OCR output", () => {
     expect(toMonotonic("αυτὸ εἶναι ἑνα ἐγγραφο")).toBe("αυτό είναι ένα έγγραφο");
     expect(toMonotonic("Ἡ ῥοή ᾳ ΐ")).toBe("Ή ροή α ΐ");
     expect(toMonotonic("Hello, Καλημέρα!")).toBe("Hello, Καλημέρα!");
+    expect(toMonotonic("ηµέρα")).toBe("ημέρα"); // micro sign → Greek mu
   });
 
   it("rewrites UTF-16 hex text without changing its length", () => {

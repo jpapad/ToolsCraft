@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import { FileText, Languages } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ToolShell } from "@/components/shared/tool-shell";
 import { cn } from "@/lib/utils";
 import { pdfOcrMeta as meta } from "./meta";
-import { pdfOcrProcessor, type OcrOptions } from "./processor";
+import { pdfOcrProcessor, type OcrFormats, type OcrOptions } from "./processor";
 
 const LANGUAGES = [
   { code: "ell", label: "Ελληνικά" },
@@ -38,8 +39,20 @@ const byPriority = (codes: string[]) =>
 /** Greek speakers usually have Greek + English documents; everyone else starts with English. */
 const defaultLanguages = () => (navigator.language?.toLowerCase().startsWith("el") ? ["ell", "eng"] : ["eng"]);
 
+const FORMATS: { key: keyof OcrFormats; label: string; hint: string }[] = [
+  { key: "pdf", label: "Searchable PDF", hint: "Looks the same, text can be searched and copied" },
+  { key: "docx", label: "Word (.docx)", hint: "Editable, with headings and paragraphs" },
+  { key: "md", label: "Markdown (.md)", hint: "For notes, wikis or AI tools" },
+  { key: "txt", label: "Plain text (.txt)", hint: "Just the text" },
+];
+
 export default function PdfOcrTool() {
-  const [o, setO] = useState<OcrOptions>(() => ({ languages: defaultLanguages(), skipTextPages: true, exportText: false }));
+  const [o, setO] = useState<OcrOptions>(() => ({
+    languages: defaultLanguages(),
+    skipTextPages: true,
+    formats: { pdf: true, docx: true, md: false, txt: false },
+  }));
+  const noFormat = !Object.values(o.formats).some(Boolean);
   const toggle = (code: string) =>
     setO((p) => ({
       ...p,
@@ -55,7 +68,7 @@ export default function PdfOcrTool() {
       maxSize={(meta.maxSizeMB ?? 200) * 1024 * 1024}
       concurrency={1}
       actionLabel="Run OCR"
-      actionDisabled={!o.languages.length}
+      actionDisabled={!o.languages.length || noFormat}
       zipName="ocr-pdfs.zip"
       renderItemPreview={() => (
         <div className="flex size-10 shrink-0 items-center justify-center rounded-md bg-cat-pdf/10 text-cat-pdf">
@@ -94,15 +107,38 @@ export default function PdfOcrTool() {
             </p>
           </div>
 
-          <div className="space-y-3 border-t pt-4">
-            <div className="flex items-center gap-2">
-              <Switch id="skip" checked={o.skipTextPages} onCheckedChange={(skipTextPages) => setO((p) => ({ ...p, skipTextPages }))} />
-              <Label htmlFor="skip">Skip pages that already have text</Label>
+          <div className="space-y-2 border-t pt-4">
+            <Label id="format-label">Save as</Label>
+            <div role="group" aria-labelledby="format-label" className="space-y-1.5">
+              {FORMATS.map((f) => (
+                <label
+                  key={f.key}
+                  className={cn(
+                    "flex cursor-pointer items-start gap-2.5 rounded-lg border p-2.5 transition-colors",
+                    o.formats[f.key] ? "border-primary bg-primary/5" : "hover:bg-muted",
+                  )}
+                >
+                  <Checkbox
+                    checked={o.formats[f.key]}
+                    onCheckedChange={(v) => setO((p) => ({ ...p, formats: { ...p.formats, [f.key]: v === true } }))}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    <span className="block text-sm font-medium">{f.label}</span>
+                    <span className="block text-xs text-muted-foreground">{f.hint}</span>
+                  </span>
+                </label>
+              ))}
             </div>
-            <div className="flex items-center gap-2">
-              <Switch id="txt" checked={o.exportText} onCheckedChange={(exportText) => setO((p) => ({ ...p, exportText }))} />
-              <Label htmlFor="txt">Also save the text as .txt</Label>
-            </div>
+            {noFormat && <p className="text-xs text-destructive">Choose at least one format.</p>}
+            <p className="text-xs text-muted-foreground">
+              Word and Markdown keep the text and its structure, not the exact layout. Tables become plain paragraphs.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 border-t pt-4">
+            <Switch id="skip" checked={o.skipTextPages} onCheckedChange={(skipTextPages) => setO((p) => ({ ...p, skipTextPages }))} />
+            <Label htmlFor="skip">Use existing text where the PDF has it (faster)</Label>
           </div>
 
           <p className="flex gap-1.5 rounded-lg bg-muted/60 p-3 text-xs text-muted-foreground">

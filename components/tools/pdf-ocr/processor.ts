@@ -7,6 +7,14 @@ import { withWorker } from "@/lib/workers/with-worker";
 import type { ProcessedFile, Processor } from "@/lib/tools/types";
 import { toMonotonic } from "@/lib/text/greek";
 import type { TextLayer } from "./assemble";
+import {
+  structureExistingText,
+  structurePage,
+  toMarkdown,
+  toPlainText,
+  type DocPage,
+  type OcrBlock,
+} from "./document";
 import type { PdfOcrWorker } from "./worker";
 
 export interface OcrOptions {
@@ -14,8 +22,17 @@ export interface OcrOptions {
   languages: string[];
   /** Leave pages that already contain real text as they are. */
   skipTextPages: boolean;
-  /** Also download the recognized text as a .txt file. */
-  exportText: boolean;
+  /** Which files to produce. At least one must be on. */
+  formats: OcrFormats;
+}
+
+export interface OcrFormats {
+  /** The original PDF with an invisible, searchable text layer. */
+  pdf: boolean;
+  /** Editable Word document with headings and paragraphs. */
+  docx: boolean;
+  md: boolean;
+  txt: boolean;
 }
 
 /** 300 DPI is what Tesseract is tuned for; the cap keeps huge pages within memory. */
@@ -59,6 +76,14 @@ export const pdfOcrProcessor: Processor<OcrOptions> = {
   mode: "each",
   async run(file, opts, { signal, onProgress }) {
     if (!opts.languages.length) throw new Error("Choose at least one language.");
+    const { formats } = opts;
+    const wantsStructure = formats.docx || formats.md || formats.txt;
+    if (!formats.pdf && !wantsStructure) throw new Error("Choose at least one output format.");
+
+    // The Greek model often reads a modern accent as a polytonic one (έ → ἐ); fix that.
+    const greek = opts.languages.includes("ell");
+    const fixText = greek ? toMonotonic : (s: string) => s;
+
     const data = await file.arrayBuffer();
     const { doc, close } = await openPdf(data);
     const total = doc.numPages;
@@ -68,12 +93,18 @@ export const pdfOcrProcessor: Processor<OcrOptions> = {
     let ocr: Tesseract | null = null;
     const killOcr = () => void ocr?.terminate();
     const layers: TextLayer[] = [];
-    const texts: string[] = [];
+    const pages: DocPage[] = [];
 
     try {
       try {
         ocr = await abortable(createOcr(opts.languages, report), signal, killOcr);
-        await ocr.setParameters({ user_defined_dpi: String(DPI) });
+        const { PSM } = await import("tesseract.js");
+        await ocr.setParameters({
+          user_defined_dpi: String(DPI),
+          // tesseract.js defaults to "single block", which misses titles and splits
+          // paragraphs badly on real pages. Full automatic page layout fixes both.
+          tessedit_pageseg_mode: PSM.AUTO,
+        });
       } catch (e) {
         if (signal.aborted) throw e;
         const msg = e instanceof Error ? e.message : String(e);
@@ -90,9 +121,12 @@ export const pdfOcrProcessor: Processor<OcrOptions> = {
 
         if (opts.skipTextPages) {
           const content = await page.getTextContent();
-          const existing = content.items.map((it) => ("str" in it ? it.str : "")).join(" ");
-          if (existing.replace(/\s/g, "").length >= MIN_TEXT_CHARS) {
-            texts.push(existing);
+          const items = content.items.filter((it) => "str" in it);
+          if (items.map((it) => it.str).join("").replace(/\s/g, "").length >= MIN_TEXT_CHARS) {
+            // Real text already: reuse it instead of OCR.
+            pages.push(
+              structureExistingText(items.map((it) => ({ str: it.str, y: it.transform[5], height: it.height, hasEOL: it.hasEOL }))),
+            );
             page.cleanup();
             done++;
             report(0);
@@ -108,12 +142,16 @@ export const pdfOcrProcessor: Processor<OcrOptions> = {
         page.cleanup();
 
         const { data: result } = await abortable(
-          ocr.recognize(image, { pdfTitle: file.name, pdfTextOnly: true }, { pdf: true, text: true }),
+          ocr.recognize(
+            image,
+            { pdfTitle: file.name, pdfTextOnly: true },
+            { pdf: formats.pdf, blocks: wantsStructure, text: false },
+          ),
           signal,
           killOcr,
         );
         if (result.pdf) layers.push({ index: i, pdf: new Uint8Array(result.pdf) });
-        texts.push(result.text ?? "");
+        pages.push(wantsStructure ? structurePage((result.blocks ?? []) as unknown as OcrBlock[], fixText) : []);
         done++;
         report(0);
       }
@@ -122,31 +160,40 @@ export const pdfOcrProcessor: Processor<OcrOptions> = {
       await close();
     }
 
-    // The Greek model often reads a modern accent as a polytonic one (έ → ἐ); fix that.
-    const greek = opts.languages.includes("ell");
-
-    if (!layers.length) {
-      throw new Error("Every page already has selectable text, so there’s nothing to OCR.");
-    }
-
-    const bytes = await withWorker<PdfOcrWorker, Uint8Array>(
-      () => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
-      signal,
-      (api) =>
-        api.assemble(
-          transfer(data, [data]),
-          file.name,
-          transfer(layers, layers.map((l) => l.pdf.buffer as ArrayBuffer)),
-          greek,
-        ),
-    );
-
     const base = file.name.replace(/\.pdf$/i, "");
-    const outputs: ProcessedFile[] = [{ name: `${base}-ocr.pdf`, blob: new Blob([bytes as BlobPart], { type: "application/pdf" }) }];
-    if (opts.exportText) {
-      const text = texts.map((t, i) => `--- Page ${i + 1} ---\n\n${(greek ? toMonotonic(t) : t).trim()}`).join("\n\n");
-      outputs.push({ name: `${base}-ocr.txt`, blob: new Blob([text], { type: "text/plain;charset=utf-8" }) });
+    const outputs: ProcessedFile[] = [];
+
+    if (formats.pdf) {
+      if (!layers.length && !wantsStructure) {
+        throw new Error("Every page already has selectable text, so there’s nothing to OCR.");
+      }
+      if (layers.length) {
+        const bytes = await withWorker<PdfOcrWorker, Uint8Array>(
+          () => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }),
+          signal,
+          (api) =>
+            api.assemble(
+              transfer(data, [data]),
+              file.name,
+              transfer(layers, layers.map((l) => l.pdf.buffer as ArrayBuffer)),
+              greek,
+            ),
+        );
+        outputs.push({ name: `${base}-ocr.pdf`, blob: new Blob([bytes as BlobPart], { type: "application/pdf" }) });
+      }
     }
+
+    if (formats.docx) {
+      const { docxToBlob } = await import("./export-docx");
+      outputs.push({ name: `${base}.docx`, blob: await docxToBlob(pages, base) });
+    }
+    if (formats.md) {
+      outputs.push({ name: `${base}.md`, blob: new Blob([toMarkdown(pages)], { type: "text/markdown;charset=utf-8" }) });
+    }
+    if (formats.txt) {
+      outputs.push({ name: `${base}.txt`, blob: new Blob([toPlainText(pages)], { type: "text/plain;charset=utf-8" }) });
+    }
+
     onProgress(100);
     return outputs;
   },

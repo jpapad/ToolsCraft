@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { inflateSync } from "node:zlib";
 import { expect, test, type Page } from "@playwright/test";
+import JSZip from "jszip";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { unpredictPng } from "@/components/tools/pdf-compress/compress";
 
@@ -283,10 +284,13 @@ test("OCR makes a scanned PDF searchable (AI model)", async ({ page }) => {
     const button = page.getByRole("button", { name: lang, exact: true });
     if ((await button.getAttribute("aria-pressed")) !== "true") await button.click();
   }
-  await page.getByLabel("Also save the text as .txt").click();
+  // Every output format: searchable PDF and Word are on by default.
+  for (const format of ["Markdown (.md)", "Plain text (.txt)"]) {
+    await page.getByRole("checkbox", { name: format }).click();
+  }
   await page.getByRole("button", { name: "Run OCR" }).click();
   await expect(page.getByText("Done!")).toBeVisible({ timeout: 240_000 });
-  await expect(page.getByText("scan-ocr.txt")).toBeVisible();
+  await expect(page.getByText("4 files")).toBeVisible();
 
   const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download scan-ocr.pdf" }).click()]);
   // pdf.js puts several spaces between words; collapse them before checking.
@@ -297,4 +301,13 @@ test("OCR makes a scanned PDF searchable (AI model)", async ({ page }) => {
   expect(text).toContain("2026-1234");
   // Modern Greek only: no polytonic letters (ἐ, ἑ, εἶ…) in the result.
   expect(text).not.toMatch(/[\u1f00-\u1fff]/);
+
+  // The Word file holds the same text (with modern Greek accents).
+  const [docx] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download scan.docx" }).click()]);
+  const xml = await (await JSZip.loadAsync(await readFile(await docx.path()))).file("word/document.xml")!.async("string");
+  expect(xml).toContain("quick brown fox");
+  expect(xml).toContain("σκαναρισμένο");
+
+  const [md] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Download scan.md" }).click()]);
+  expect(await readFile(await md.path(), "utf8")).toContain("2026-1234");
 });
